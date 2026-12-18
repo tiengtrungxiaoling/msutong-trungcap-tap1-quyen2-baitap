@@ -312,7 +312,7 @@ body.gated{overflow:hidden}
     <main>
       <div class="lead" lang="vi">
         <b>Cách làm:</b> chọn bài ở <b>cột bên trái</b>, mỗi dạng bài là một <b>tab</b> riêng. Ở bài <b>chọn từ điền vào chỗ trống</b>, khung <b>từ cho sẵn luôn dính ở đầu màn hình</b> khi em kéo xuống các câu hỏi. Ở bài đọc hiểu, đoạn văn cũng được ghim cố định.
-        <b>Các nút Kiểm tra / Xem đáp án chỉ mở khi em đã làm xong toàn bộ bài</b> (mọi tab). Xong thì vào tab <b>Kết quả</b> bấm <b>Nộp bài &amp; lưu kết quả</b>. Em chỉ xem được kết quả của chính mình.
+        <b>Các nút Kiểm tra / Xem đáp án chỉ mở khi em đã làm xong toàn bộ bài</b> (mọi tab). Xong thì vào tab <b>Kết quả</b> bấm <b>Nộp bài &amp; lưu kết quả</b>. Em chỉ xem được kết quả của chính mình.<br>💾 <b>Bài làm được tự động lưu</b> trên máy này theo họ tên + lớp: có thể tắt trang, hôm sau vào lại, nhập đúng họ tên và lớp để làm tiếp phần chưa xong.
       </div>
       <div id="sections"></div>
       <section class="sec" id="sres"><div class="final" id="final"></div></section>
@@ -404,6 +404,52 @@ let LESSON, IMG, LESSON_NAME = "", STORE_KEY = "";
 let CUR = null, ST = {}, SUB = {};
 const ME = {name:"", cls:"", code:"", teacher:"", tcode:""};
 const STATES = {};
+/* ---------- Lưu nháp tự động: theo học viên (họ tên + lớp) và theo từng bài; lưu trên máy, vào lại làm tiếp ---------- */
+const DRAFT_KEY = "xl-tc-drafts", DRAFT_KEEP = 120*24*3600*1000;
+let DRAFT_FOR = null, draftTimer = null, DRAFT_OK = true;
+function meId(){ return ME.name.trim().replace(/\s+/g," ").toLowerCase()+"|"+ME.cls.trim().replace(/\s+/g," ").toLowerCase(); }
+function draftId(ix){ const L=LESSONS[ix].L; return meId()+"#q"+L.vol+"b"+L.no; }
+function draftsGet(){ const o=lsGet(DRAFT_KEY); return (o && typeof o==="object") ? o : {}; }
+function draftsSet(o){ try{ localStorage.setItem(DRAFT_KEY, JSON.stringify(o)); DRAFT_OK=true; }catch(_){ DRAFT_OK=false; } }
+function shapeOK(fresh, sv){
+  if(!sv || typeof sv!=="object") return false;
+  return Object.keys(fresh).every(k=>{ const a=fresh[k], b=sv[k];
+    if(Array.isArray(a)) return Array.isArray(b) && b.length===a.length;
+    if(a===null) return b===null || Array.isArray(b);
+    return typeof b===typeof a; });
+}
+function saveDraft(){
+  draftTimer=null;
+  if(!CUR || !LESSON || !ME.name) return;
+  const o=overall(), all=draftsGet(), id=draftId(CUR.ix), now=Date.now();
+  Object.keys(all).forEach(k=>{ if(!all[k] || now-(all[k].at||0)>DRAFT_KEEP) delete all[k]; });
+  if(o.done>0) all[id]={ST:CUR.ST, SUB:CUR.SUB, tab:CUR.tab||"s1", spent:Math.max(0,now-CUR.start), at:now, prog:{done:o.done, tot:o.tot}};
+  else delete all[id];
+  draftsSet(all);
+}
+function scheduleDraft(){ if(draftTimer) clearTimeout(draftTimer); draftTimer=setTimeout(saveDraft,300); }
+function flushDraft(){ if(draftTimer) clearTimeout(draftTimer); saveDraft(); }
+function loadDraft(ix, s){
+  if(!ME.name) return false;
+  const rec=draftsGet()[draftId(ix)]; if(!rec || !rec.ST) return false;
+  let any=false;
+  LESSON.sections.forEach(sec=>{ const sv=rec.ST[sec.id]; if(sv && shapeOK(s.ST[sec.id], sv)){ s.ST[sec.id]=sv; any=true; } });
+  if(!any) return false;
+  const sub=rec.SUB||{}; if(sub.status==="sending") sub.status="unconfirmed";
+  if(["none","sent","unconfirmed"].includes(sub.status)) Object.assign(s.SUB, sub);
+  s.start=Date.now()-Math.max(0,rec.spent||0); s.tab=rec.tab||"s1"; s.resumed=true;
+  return true;
+}
+function toast(html, ms){
+  let t=document.getElementById("xl-toast");
+  if(!t){ t=document.createElement("div"); t.id="xl-toast"; t.setAttribute("role","status");
+    t.style.cssText="position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;max-width:min(92vw,560px);background:#fff8e1;border:1px solid #c9a24a;color:#3b2a00;border-radius:12px;padding:10px 14px;box-shadow:0 6px 24px rgba(0,0,0,.18);font-size:14px;line-height:1.45";
+    document.body.appendChild(t); }
+  t.innerHTML=html; t.hidden=false; clearTimeout(t._h); t._h=setTimeout(()=>{ t.hidden=true; }, ms||8000);
+}
+["click","change","input"].forEach(t=>document.addEventListener(t, scheduleDraft, true));
+addEventListener("pagehide", flushDraft);
+document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="hidden") flushDraft(); });
 const $ = (s, r=document) => r.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const SCORED = ["s1","s2","s4","s5","s6"];
@@ -702,7 +748,7 @@ function doSubmit(){
     const key = myKey(), h = lsGet(key)||[];
     const rec = {at:SUB.at, ok:SUB.ok, pct:SUB.pct, mins:SUB.mins, sent:okSent};
     const last = h[h.length-1]; if(last && last.at===SUB.at) h[h.length-1]=rec; else h.push(rec);
-    lsSet(key, h.slice(-20));
+    lsSet(key, h.slice(-20)); scheduleDraft();
     SCORED.forEach(id=>renderFoot(secById(id))); renderFinal(); applyLock();
   });
 }
@@ -798,9 +844,13 @@ function secDone(sec){
 }
 function updateSide(){
   if(CUR&&LESSON){ const o=overall(); $("#sc-ok").textContent=o.ok; }
+  const DR = ME.name ? draftsGet() : {};
   LESSONS.forEach((l,ix)=>{
     const s=STATES[ix], el=document.querySelector(`#lessons [data-ix="${ix}"] .st`); if(!el) return;
-    if(!s){ el.textContent=""; el.className="st"; return; }
+    if(!s){ const d=ME.name?DR[draftId(ix)]:null;
+      if(d && d.prog && d.prog.done>0){ if(d.SUB && d.SUB.status==="sent"){ el.textContent="✓ đã nộp"; el.className="st done"; } else { el.textContent=d.prog.done+"/"+d.prog.tot; el.className="st"; } }
+      else { el.textContent=""; el.className="st"; }
+      return; }
     if(s.SUB.status==="sent"){ el.textContent="✓ đã nộp"; el.className="st done"; return; }
     let tot=0,done=0;
     const keep=[LESSON,ST]; LESSON=l.L; ST=s.ST;
@@ -824,7 +874,7 @@ function mount(ix){
   LESSON_NAME=`Quyển ${LESSON.vol} – Bài ${LESSON.no}《${LESSON.title}》`;
   STORE_KEY=`xl-msutong-t1-q${LESSON.vol}-b${LESSON.no}`;
   let s=STATES[ix];
-  if(!s){ s=STATES[ix]={ST:{},SUB:{status:"none",at:"",ok:0,pct:0,mins:0,sec:{},wrong:[]},start:Date.now(),ix,tab:"s1"}; ST=s.ST; LESSON.sections.forEach(initState); }
+  if(!s){ s=STATES[ix]={ST:{},SUB:{status:"none",at:"",ok:0,pct:0,mins:0,sec:{},wrong:[]},start:Date.now(),ix,tab:"s1"}; ST=s.ST; LESSON.sections.forEach(initState); loadDraft(ix,s); }
   CUR=s; ST=s.ST; SUB=s.SUB;
   const sc=SCORED.reduce((n,id)=>n+totalOf(secById(id)),0);
   SCTOT=sc; ESSAY_MIN=secById("s7").min||100; OPEN_TOTAL=secById("s3").items.length+secById("s7").cards.length+1;
@@ -843,7 +893,10 @@ function mount(ix){
   $("#tabs").insertAdjacentHTML("beforeend", `<button type="button" data-t="sres" lang="vi">Kết quả</button>`);
   document.querySelectorAll("#lessons button").forEach(b=>b.classList.toggle("on", +b.dataset.ix===ix));
   document.body.classList.remove("side-open");
+  let resumedNow=false;
+  if(CUR.resumed && !CUR.resumedShown){ CUR.resumedShown=true; resumedNow=true; const nx=LESSON.sections.find(x=>!secDone(x)); CUR.tab = nx ? nx.id : "sres"; }
   updateScore(); showTab(CUR.tab||"s1");
+  if(resumedNow){ const o=overall(); toast("✅ <b>Đã khôi phục bài làm dở:</b> "+o.done+"/"+o.tot+" câu đã lưu"+(o.done<o.tot?" — đã chuyển tới phần chưa làm xong.":" — em đã làm hết, có thể xem lại rồi nộp bài.")+(DRAFT_OK?"":"<br><b>⚠ Trình duyệt đang chặn lưu bài.</b>")); }
 }
 function buildSide(){
   $("#vol").innerHTML="";
@@ -881,10 +934,13 @@ function applyWho(){
     if(n.length<2){ $("#gate-err").textContent="Vui lòng nhập họ tên."; return; }
     if(!tname){ $("#gate-err").textContent="Vui lòng chọn giáo viên."; return; }
     if(!/^[A-ZĐ]{2,5} [A-Z]?\d+([.\-]\d+)?[A-Z]?$/.test(c)){ $("#gate-err").textContent="Lớp ghi theo mẫu: LT H2.5 hoặc LHP H3.1."; return; }
+    flushDraft();
     ME.name=n; ME.cls=c; ME.code=$("#g-code").value.trim(); ME.teacher=tname; ME.tcode=tcode;
     lsSet("xl-student2",{name:ME.name,cls:ME.cls,code:ME.code,tcode:ME.tcode});
     applyWho(); $("#gate").hidden=true; document.body.classList.remove("gated");
-    if(!CUR) mount(0); else { CUR.start=Date.now(); renderFinal(); }
+    const idNow=meId();
+    if(DRAFT_FOR!==idNow){ DRAFT_FOR=idNow; const ix0=CUR?CUR.ix:0; Object.keys(STATES).forEach(k=>delete STATES[k]); CUR=null; mount(ix0); }
+    else if(!CUR) mount(0); else { renderFinal(); }
     layoutVars();
   });
   $("#chg").addEventListener("click",()=>{ $("#gate").hidden=false; document.body.classList.add("gated"); });
